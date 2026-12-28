@@ -1,0 +1,12 @@
+// Shared build configuration (safe to commit — no personal signing details).
+// To configure your local Apple ID signing without modifying project.pbxproj,
+// copy this pattern into Config/Local.xcconfig (gitignored):
+//
+//   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+//   FOODMOOD_BUNDLE_ID = com.yourname.foodmood
+
+FOODMOOD_BUNDLE_ID = com.example.foodmood
+FOODMOOD_TESTS_BUNDLE_ID = com.example.foodmood.tests
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
