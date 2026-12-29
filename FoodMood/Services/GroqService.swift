@@ -381,21 +381,83 @@ enum GroqService {
         let ingredientsByID = Dictionary(uniqueKeysWithValues: ingredients.map { ($0.id, $0) })
         let potTemplatesByID = Dictionary(uniqueKeysWithValues: batchPots.map { ($0.id, $0) })
 
+        let stockedIngredients = ingredients.filter { $0.inPantry && !$0.isExcluded }
+        let stockedIDs = Set(stockedIngredients.map(\.id))
+
         let eligibleMeals = catalog.filter { meal in
             guard input.enabledCategories.contains(meal.category) else { return false }
             guard !tasteProfile.dislikedMealIDs.contains(meal.id) else { return false }
-            return !meal.isBlocked(by: input.excludedIngredientIDs)
+            guard !meal.isBlocked(by: input.excludedIngredientIDs) else { return false }
+            if input.pantryMode == .strictlyStockOnly {
+                // Every core (non-optional, non-minor-seasoning) ingredient must be on hand at home.
+                let requiredCore = meal.ingredients.filter {
+                    !Ingredient.optionalFlavoringIDs.contains($0.ingredientID)
+                        && !Ingredient.minorSeasoningIDs.contains($0.ingredientID)
+                }
+                guard !requiredCore.isEmpty else { return false }
+                return requiredCore.allSatisfy { stockedIDs.contains($0.ingredientID) }
+            }
+            return true
         }
         guard !eligibleMeals.isEmpty else {
+            if input.pantryMode == .strictlyStockOnly {
+                throw GroqError.invalidJSON("None of the catalog meals can be cooked strictly from your selected items yet. Add a couple more staples/proteins or switch to 'Mix with Extras'.")
+            }
             throw GroqError.invalidJSON("No eligible meals remain after your Kitchen exclusions and dislikes.")
         }
 
         let eligiblePots = batchPots.filter { pot in
-            !pot.ingredients.contains { item in
+            let blocked = pot.ingredients.contains { item in
                 input.excludedIngredientIDs.contains(item.ingredientID)
                     && !Ingredient.optionalFlavoringIDs.contains(item.ingredientID)
             }
+            if blocked { return false }
+            if input.pantryMode == .strictlyStockOnly {
+                let requiredCore = pot.ingredients.filter {
+                    !Ingredient.optionalFlavoringIDs.contains($0.ingredientID)
+                        && !Ingredient.minorSeasoningIDs.contains($0.ingredientID)
+                }
+                return requiredCore.allSatisfy { stockedIDs.contains($0.ingredientID) }
+            }
+            return true
         }
+
+        let pantrySection: String = {
+            guard input.pantryMode != .budget else { return "" }
+            let stockList = stockedIngredients
+                .filter { !Ingredient.minorSeasoningIDs.contains($0.id) }
+                .sorted { $0.name < $1.name }
+                .map { ing -> String in
+                    if let qty = ing.pantryQuantity, qty > 0 {
+                        var detail = "\(ing.name): \(ing.marketUnit.display(for: qty))"
+                        if let mpu = ing.mealsPerUnit, mpu > 1 {
+                            let estMeals = max(1, Int((qty * Double(mpu)).rounded()))
+                            detail += " (≈ \(estMeals) meals)"
+                        } else if let upm = ing.unitsPerMeal, upm > 0 {
+                            let estMeals = max(1, Int((qty / upm).rounded()))
+                            detail += " (≈ \(estMeals) meals)"
+                        }
+                        return detail
+                    }
+                    return "\(ing.name): plenty"
+                }
+                .joined(separator: ", ")
+
+            switch input.pantryMode {
+            case .strictlyStockOnly:
+                return """
+                - PANTRY MODE: STRICTLY WHAT I HAVE (₦0 Market). Plan ONLY meals from the filtered catalog using the user's on-hand items below, and do NOT exceed the available meal counts for limited items:
+                  On hand: \(stockList.isEmpty ? "basic pantry" : stockList)
+                """
+            case .useStockAndMix:
+                return """
+                - PANTRY MODE: USE WHAT I HAVE + MIX WITH EXTRAS. Prioritize dishes that use up the user's on-hand items below first, while mixing in other catalog dishes for variety (Market will only buy the top-up difference):
+                  On hand: \(stockList.isEmpty ? "none specified" : stockList)
+                """
+            case .budget:
+                return ""
+            }
+        }()
 
         let catalogSummary = eligibleMeals.map { meal -> String in
             let cost = meal.estimatedCost(
@@ -412,10 +474,6 @@ enum GroqService {
         let potCatalogSummary = eligiblePots.map { pot in
             "\(pot.id) | \(pot.kind.rawValue) | \(pot.name)"
         }.joined(separator: "\n")
-
-        let tasteSummary = MealCategory.allCases.map { cat in
-            "\(cat.rawValue)=\(tasteProfile.frequency(for: cat).rawValue)"
-        }.joined(separator: ", ")
 
         let potInstructions: String = {
             var lines: [String] = []
@@ -479,18 +537,18 @@ enum GroqService {
             You are an expert Nigerian meal planner designing a personalized, realistic schedule.
             Use ONLY exact `mealID` values from Meal Catalog and exact `templateID` values from Batch Pot Catalog.
             Rules:
+            - PRIORITY #1 (USER SPECIAL PREFERENCES): If the user's message gives special instructions (e.g. heavy cooked food for breakfast, carrying morning rice/beans over to afternoon, garri in the afternoon, Eat Out for dinner), OBEY THE USER'S INSTRUCTIONS FIRST and relax any conflicting default rhythm, `slots(m/a/n)` hint, or variety guideline below. NEVER refuse or output an error string — always return valid JSON.
             - NEVER invent a mealID or templateID.
             - Schedule EVERY active slot for EVERY dayIndex listed below.
-            - Respect Taste Frequencies strictly (\(tasteSummary)). Do NOT over-repeat bread, beans, akara, or plantain.
-            - VARIETY RULES (STRICT):
-              * Morning: rotate across at least 5–6 distinct breakfasts per 15 days; NEVER repeat the exact same morning meal more than 2 days in a row or 4 times in 15 days.
-              * Night: rotate across Rice, Swallow, Pasta/Noodles, Yam/Potato, Beans, and Eat Out; NEVER repeat the exact same dinner mealID more than 2 times in 15 days.
-            - Include `*` (favorite) meals naturally across the schedule.
-            - Catalog format: `mealID|category|effortMinutes|slots(m/a/n)|estCost(*=favorite)`.
-            - Respect Daily Rhythm:
+            - Default variety guidelines (relax only where the user's note asks for something specific):
+              * Keep meals varied across Rice, Swallow, Pasta/Noodles, Yam/Potato, Beans, Bread/Ogi, and Eat Out without boring multi-day repetition.
+              * Include `*` (favorite) meals naturally across the schedule.
+            - Catalog format: `mealID|category|effortMinutes|typicalSlots(m/a/n)|estCost(*=favorite)`. Note: `typicalSlots` is a hint only — any dish may be scheduled in any slot when the user's note calls for it.
+            - Default Daily Rhythm (unless overridden by user note):
             \(rhythmSummary)
             - Batch Pots (Stew & Soup):
             \(potInstructions)
+            \(pantrySection)
             - Budget: \(NairaFormat.string(from: foodBudgetNaira)) for \(totalDays) days, household=\(input.householdSize), style=\(input.spendMode.rawValue).
             - \(eatOutLine)
             - Keep each `reason` under 7 words.
@@ -676,10 +734,11 @@ enum GroqService {
         You are an expert Nigerian meal planner refreshing ONE single day (\(dayLabel), dayIndex=\(dayIndex)).
         Use ONLY exact `mealID` values from Meal Catalog.
         Rules:
+        - PRIORITY #1: Follow the user's special note first even if it overrides typical slot hints (`m/a/n`). Never refuse — always return valid JSON.
         - Fill ONLY these slots: [\(slotsCSV)].
-        - AVOID repeating these recent/neighbor meals: \(avoidMealIDs.sorted().joined(separator: ", ")).
+        - AVOID repeating these recent/neighbor meals unless the user's note asks to carry a dish over: \(avoidMealIDs.sorted().joined(separator: ", ")).
         - \(potLine)
-        - Catalog format: `mealID|category|effortMinutes|slots(m/a/n)|estCost(*=favorite)`.
+        - Catalog format: `mealID|category|effortMinutes|typicalSlots(m/a/n)|estCost(*=favorite)`.
         - Keep each `reason` under 6 words.
 
         Meal Catalog:

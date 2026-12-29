@@ -617,6 +617,7 @@ final class FoodMoodStore: ObservableObject {
     func markIngredientRanOut(ingredientID: String) {
         if let idx = ingredients.firstIndex(where: { $0.id == ingredientID }) {
             ingredients[idx].inPantry = false
+            ingredients[idx].pantryQuantity = nil
         }
         mutateActivePlan { plan in
             if let gIdx = plan.groceryLines.firstIndex(where: { $0.ingredientID == ingredientID }) {
@@ -820,15 +821,40 @@ final class FoodMoodStore: ObservableObject {
     /// Toggles whether the user already owns this ingredient at home.
     func toggleIngredientPantry(_ ingredientID: String) {
         guard let idx = ingredients.firstIndex(where: { $0.id == ingredientID }) else { return }
-        ingredients[idx].inPantry.toggle()
-        let newState = ingredients[idx].inPantry
+        let nextState = !ingredients[idx].inPantry
+        updateIngredientPantry(
+            ingredientID: ingredientID,
+            inPantry: nextState,
+            quantity: nextState ? ingredients[idx].pantryQuantity : nil
+        )
+    }
 
-        if let pIdx = activePlanIndex(),
-           let lineIdx = plans[pIdx].groceryLines.firstIndex(where: { $0.ingredientID == ingredientID }) {
-            plans[pIdx].groceryLines[lineIdx].haveAtHome = newState
-            if newState {
-                plans[pIdx].groceryLines[lineIdx].isBought = false
+    /// Sets whether an ingredient is at home and an optional exact amount on hand (`nil` = plenty).
+    func updateIngredientPantry(ingredientID: String, inPantry: Bool, quantity: Double?) {
+        guard let idx = ingredients.firstIndex(where: { $0.id == ingredientID }) else { return }
+        ingredients[idx].inPantry = inPantry
+        if inPantry, let quantity, quantity > 0 {
+            ingredients[idx].pantryQuantity = quantity
+        } else {
+            ingredients[idx].pantryQuantity = nil
+        }
+
+        if let pIdx = activePlanIndex() {
+            if let lineIdx = plans[pIdx].groceryLines.firstIndex(where: { $0.ingredientID == ingredientID }) {
+                plans[pIdx].groceryLines[lineIdx].haveAtHome = inPantry && (ingredients[idx].pantryQuantity == nil)
+                if inPantry {
+                    plans[pIdx].groceryLines[lineIdx].isBought = false
+                }
             }
+            plans[pIdx].groceryLines = GroceryAggregator.aggregate(
+                plannedMeals: plans[pIdx].plannedMeals,
+                householdSize: plans[pIdx].input.householdSize,
+                catalog: meals,
+                ingredients: ingredients,
+                previousLines: plans[pIdx].groceryLines,
+                excludedIngredientIDs: plans[pIdx].input.excludedIngredientIDs,
+                scheduledPots: plans[pIdx].scheduledPots
+            )
             plans[pIdx].updatedAt = Date()
         }
         persist()

@@ -351,6 +351,24 @@ struct UserTasteProfile: Codable, Equatable {
     }
 }
 
+// MARK: - Pantry Planning Mode
+
+enum PantryPlanMode: String, Codable, CaseIterable, Identifiable {
+    case budget
+    case useStockAndMix
+    case strictlyStockOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .budget: return "Budget Plan"
+        case .useStockAndMix: return "Mix with Extras"
+        case .strictlyStockOnly: return "Strictly What I Have"
+        }
+    }
+}
+
 // MARK: - Plan Input (Single Codable seam for v1 Wizard & optional v2 AI parser)
 
 struct PlanInput: Codable, Equatable {
@@ -371,6 +389,8 @@ struct PlanInput: Codable, Equatable {
     var eatOutCostNaira: Decimal?
     /// Prefer quick / no-cook meals or eating out in the afternoon instead of heavy 40-min cooking.
     var preferQuickOrBuyOutAfternoon: Bool
+    /// Whether this plan is a standard budget plan, mixes on-hand stock with extras, or stays strictly on pantry stock.
+    var pantryMode: PantryPlanMode
 
     init(
         title: String = "",
@@ -387,7 +407,8 @@ struct PlanInput: Codable, Equatable {
         excludedIngredientIDs: Set<String> = [],
         includedBillIDs: Set<UUID> = [],
         eatOutCostNaira: Decimal? = nil,
-        preferQuickOrBuyOutAfternoon: Bool = true
+        preferQuickOrBuyOutAfternoon: Bool = true,
+        pantryMode: PantryPlanMode = .budget
     ) {
         self.title = title
         self.totalBudgetNaira = totalBudgetNaira
@@ -404,6 +425,7 @@ struct PlanInput: Codable, Equatable {
         self.includedBillIDs = includedBillIDs
         self.eatOutCostNaira = eatOutCostNaira
         self.preferQuickOrBuyOutAfternoon = preferQuickOrBuyOutAfternoon
+        self.pantryMode = pantryMode
     }
 
     init(from decoder: Decoder) throws {
@@ -423,6 +445,7 @@ struct PlanInput: Codable, Equatable {
         includedBillIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .includedBillIDs) ?? []
         eatOutCostNaira = try c.decodeIfPresent(Decimal.self, forKey: .eatOutCostNaira)
         preferQuickOrBuyOutAfternoon = try c.decodeIfPresent(Bool.self, forKey: .preferQuickOrBuyOutAfternoon) ?? true
+        pantryMode = try c.decodeIfPresent(PantryPlanMode.self, forKey: .pantryMode) ?? .budget
     }
 
     func activeSlots(for date: Date, calendar: Calendar = .current) -> [MealSlot] {

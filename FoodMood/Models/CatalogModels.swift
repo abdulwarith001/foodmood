@@ -233,6 +233,9 @@ struct Ingredient: Identifiable, Codable, Equatable {
     var lastPriceUpdatedAt: Date?
     /// True when the user already has this item at home (automatically starts as "at home" on new plans).
     var inPantry: Bool
+    /// Optional exact amount on hand in `marketUnit` (e.g. `0.5` paint bucket, `1` pack, `10` eggs).
+    /// When `nil` and `inPantry == true`, treated as "plenty" (covers the whole plan).
+    var pantryQuantity: Double?
     /// True when the user doesn't eat/use this item (hidden from active Prices and blocked from meal suggestions).
     var isExcluded: Bool
     /// Optional pack/piece count inside 1 carton (e.g., 40 for standard Indomie carton, 20 for spaghetti).
@@ -253,6 +256,7 @@ struct Ingredient: Identifiable, Codable, Equatable {
         priceSource: PriceSource? = nil,
         lastPriceUpdatedAt: Date? = nil,
         inPantry: Bool = false,
+        pantryQuantity: Double? = nil,
         isExcluded: Bool = false,
         itemsPerCarton: Int? = nil,
         mealsPerUnit: Int? = nil,
@@ -272,6 +276,7 @@ struct Ingredient: Identifiable, Codable, Equatable {
         }
         self.lastPriceUpdatedAt = lastPriceUpdatedAt
         self.inPantry = inPantry
+        self.pantryQuantity = pantryQuantity
         self.isExcluded = isExcluded
         self.itemsPerCarton = itemsPerCarton
         self.mealsPerUnit = mealsPerUnit
@@ -294,6 +299,7 @@ struct Ingredient: Identifiable, Codable, Equatable {
         }
         lastPriceUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .lastPriceUpdatedAt)
         inPantry = try c.decodeIfPresent(Bool.self, forKey: .inPantry) ?? false
+        pantryQuantity = try c.decodeIfPresent(Double.self, forKey: .pantryQuantity)
         isExcluded = try c.decodeIfPresent(Bool.self, forKey: .isExcluded) ?? false
         itemsPerCarton = try c.decodeIfPresent(Int.self, forKey: .itemsPerCarton)
         mealsPerUnit = try c.decodeIfPresent(Int.self, forKey: .mealsPerUnit)

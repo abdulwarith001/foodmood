@@ -71,17 +71,42 @@ struct GroceryAggregator {
 
         let lines: [GroceryLine] = rawTotals.compactMap { ingredientID, rawQty in
             guard let ingredient = ingredientsByID[ingredientID], rawQty > 0 else { return nil }
-            let roundedQty = ingredient.marketUnit.roundForMarket(rawQty)
             let prev = previousByID[ingredientID]
+
+            // If user specified a finite on-hand amount (e.g. 0.5 paint rice), subtract it so Market shows only the top-up!
+            let effectiveRawQty: Double
+            let defaultHaveAtHome: Bool
+            if ingredient.inPantry, let onHand = ingredient.pantryQuantity, onHand > 0 {
+                let neededAfterStock = rawQty - onHand
+                if neededAfterStock <= 0.001 {
+                    effectiveRawQty = rawQty
+                    defaultHaveAtHome = true
+                } else {
+                    effectiveRawQty = neededAfterStock
+                    defaultHaveAtHome = false
+                }
+            } else {
+                effectiveRawQty = rawQty
+                defaultHaveAtHome = ingredient.inPantry || ingredient.isMinorSeasoning
+            }
+
+            let roundedQty = ingredient.marketUnit.roundForMarket(effectiveRawQty)
+            let resolvedHaveAtHome: Bool = {
+                if ingredient.inPantry, let onHand = ingredient.pantryQuantity, onHand > 0 {
+                    return defaultHaveAtHome
+                }
+                return prev?.haveAtHome ?? defaultHaveAtHome
+            }()
+
             return GroceryLine(
                 ingredientID: ingredient.id,
                 ingredientName: ingredient.name,
                 category: ingredient.category,
                 marketUnit: ingredient.marketUnit,
-                rawQuantity: rawQty,
+                rawQuantity: effectiveRawQty,
                 roundedQuantity: roundedQty,
                 unitPriceNaira: ingredient.unitPriceNaira,
-                haveAtHome: prev?.haveAtHome ?? (ingredient.inPantry || ingredient.isMinorSeasoning),
+                haveAtHome: resolvedHaveAtHome,
                 isBought: prev?.isBought ?? false,
                 actualPaidNaira: prev?.actualPaidNaira,
                 mealCount: mealCounts[ingredientID] ?? 1

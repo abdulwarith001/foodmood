@@ -201,4 +201,44 @@ final class GroceryAggregatorTests: XCTestCase {
         XCTAssertNil(lines.first { $0.ingredientID == "bread" })
         XCTAssertNotNil(lines.first { $0.ingredientID == "yam" })
     }
+
+    func testPartialPantryQuantitySubtractsFromMarketToBuy() {
+        var ingredients = NigerianCatalogSeed.ingredients
+        if let idx = ingredients.firstIndex(where: { $0.id == "bread" }) {
+            ingredients[idx].inPantry = true
+            ingredients[idx].pantryQuantity = 1.0
+            ingredients[idx].unitsPerMeal = 1.0
+            ingredients[idx].unitPriceNaira = 800
+        }
+        if let idx = ingredients.firstIndex(where: { $0.id == "yam" }) {
+            ingredients[idx].inPantry = true
+            ingredients[idx].pantryQuantity = 3.0
+            ingredients[idx].unitsPerMeal = 1.0
+            ingredients[idx].unitPriceNaira = 2000
+        }
+
+        // 3 bread meals needed, 1 loaf at home -> Market should ask to buy 2 loaves (₦1,600).
+        // 1 yam meal needed, 3 tubers at home -> Market should mark yam as haveAtHome (₦0).
+        let meals = [
+            PlannedMeal(dayIndex: 0, date: Date(), slot: .morning, mealID: "bread_and_tea_milk"),
+            PlannedMeal(dayIndex: 1, date: Date(), slot: .morning, mealID: "bread_and_tea_milk"),
+            PlannedMeal(dayIndex: 2, date: Date(), slot: .morning, mealID: "bread_and_tea_milk"),
+            PlannedMeal(dayIndex: 0, date: Date(), slot: .night, mealID: "yam_and_stew")
+        ]
+
+        let lines = GroceryAggregator.aggregate(
+            plannedMeals: meals,
+            householdSize: 1,
+            catalog: NigerianCatalogSeed.meals,
+            ingredients: ingredients
+        )
+
+        let breadLine = lines.first { $0.ingredientID == "bread" }
+        XCTAssertEqual(breadLine?.haveAtHome, false)
+        XCTAssertEqual(breadLine?.roundedQuantity, 2.0)
+        XCTAssertEqual(breadLine?.estimatedLineTotal, 1600)
+
+        let yamLine = lines.first { $0.ingredientID == "yam" }
+        XCTAssertEqual(yamLine?.haveAtHome, true)
+    }
 }

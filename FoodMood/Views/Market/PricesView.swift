@@ -248,7 +248,10 @@ struct PricesView: View {
 
     private func rowSubtitle(for ing: Ingredient) -> String {
         if ing.inPantry {
-            return "per \(ing.marketUnit.singular) · not priced"
+            if let q = ing.pantryQuantity, q > 0 {
+                return "\(ing.marketUnit.display(for: q)) at home"
+            }
+            return "per \(ing.marketUnit.singular) · at home"
         }
         if let upm = ing.unitsPerMeal, upm > 0 {
             let count = Int(upm.rounded())
@@ -304,6 +307,7 @@ struct IngredientEditorSheet: View {
     @State private var calcItemsInside: Int = 30
     @State private var calcUsedPerMeal: Int = 2
     @State private var inPantryDraft = false
+    @State private var pantryQtyDraft = ""
 
     var body: some View {
         NavigationStack {
@@ -311,10 +315,24 @@ struct IngredientEditorSheet: View {
                 Section {
                     Toggle("Already have at home", isOn: $inPantryDraft)
                         .tint(FoodMoodTheme.toggleTint)
+
+                    if inPantryDraft {
+                        HStack {
+                            Text("Amount on hand")
+                            Spacer()
+                            TextField("Plenty", text: $pantryQtyDraft)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                            Text(selectedUnit.plural)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } footer: {
                     Text(
                         inPantryDraft
-                        ? "Marked at home — won't calculate prices or appear in To Buy on your Market list."
+                        ? "Leave blank for plenty, or enter how much you have (e.g. 0.5) so Market only asks you to buy the difference."
                         : "Turn on if you already have this at home so you don't need to price or buy it."
                     )
                 }
@@ -429,8 +447,13 @@ struct IngredientEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if inPantryDraft != ingredient.inPantry {
-                            store.toggleIngredientPantry(ingredient.id)
+                        let parsedPantryQty = Double(pantryQtyDraft.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines))
+                        if inPantryDraft != ingredient.inPantry || parsedPantryQty != ingredient.pantryQuantity {
+                            store.updateIngredientPantry(
+                                ingredientID: ingredient.id,
+                                inPantry: inPantryDraft,
+                                quantity: inPantryDraft ? parsedPantryQty : nil
+                            )
                         }
                         if !inPantryDraft {
                             let cartonValue = selectedUnit == .carton ? itemsPerCarton : nil
@@ -465,6 +488,11 @@ struct IngredientEditorSheet: View {
         selectedUnit = ingredient.marketUnit
         itemsPerCarton = ingredient.itemsPerCarton ?? 40
         inPantryDraft = ingredient.inPantry
+        if let q = ingredient.pantryQuantity, q > 0 {
+            pantryQtyDraft = q.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(q))" : String(format: "%.1f", q)
+        } else {
+            pantryQtyDraft = ""
+        }
         priceDraft = NairaFormat.editableString(from: ingredient.unitPriceNaira)
 
         if let upm = ingredient.unitsPerMeal, upm > 1.01 {
